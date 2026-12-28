@@ -1,3 +1,11 @@
+## [12.3.2](https://github.com/yajra/laravel-datatables-export/compare/v12.3.1...v12.3.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* pint :robot: ([54946ab](https://github.com/yajra/laravel-datatables-export/commit/54946ab3753cea26baa5cd0cf5c5552645cb0c10))
+* **security:** verify export ownership in Livewire export button ([39f9f26](https://github.com/yajra/laravel-datatables-export/commit/39f9f265e6909f8d39bb73d6a5286a9257eb807d))
+
 ## [12.3.1](https://github.com/yajra/laravel-datatables-export/compare/v12.3.0...v12.3.1) (2026-01-28)
 
 
