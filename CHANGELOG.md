@@ -1,3 +1,10 @@
+## [13.3.2](https://github.com/yajra/laravel-datatables-export/compare/v13.3.1...v13.3.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **security:** verify export ownership in Livewire export button ([47f9599](https://github.com/yajra/laravel-datatables-export/commit/47f959903aa98e84424cbb4d264543ce2eeba16a))
+
 ## [13.3.1](https://github.com/yajra/laravel-datatables-export/compare/v13.3.0...v13.3.1) (2026-08-14)
 
 
