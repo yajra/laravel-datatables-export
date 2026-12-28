@@ -40,6 +40,11 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
     use SerializesModels;
 
     /**
+     * Batch option holding the id of the user who started the export.
+     */
+    public const USER_OPTION = 'datatables-export.user';
+
+    /**
      * @var class-string<DataTable>
      */
     public string $dataTable;
