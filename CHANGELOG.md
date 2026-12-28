@@ -2,6 +2,10 @@
 
 ## UNRELEASED
 
+## v1.2.1 - 12-28-2026
+
+- fix(security): verify export ownership in Livewire export button (GHSA-5ccf-wg6v-vwgf)
+
 ## v1.2.0 - 02-20-2023
 
 - feat: Implement optional email results #46
