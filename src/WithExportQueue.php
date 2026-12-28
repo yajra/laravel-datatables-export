@@ -99,6 +99,15 @@ trait WithExportQueue
         return is_string($sheetName) ? $sheetName : 'Sheet1';
     }
 
+    /**
+     * Unique column used as the last order of the export when using the lazy method.
+     * Returns null to use the primary key of the model or table.
+     */
+    public function exportUniqueColumn(): ?string
+    {
+        return null;
+    }
+
     protected function exportManager(): QueuedExportManager
     {
         return resolve(QueuedExportManager::class);

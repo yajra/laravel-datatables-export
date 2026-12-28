@@ -10,9 +10,17 @@ use Illuminate\Auth\SessionGuard;
 use Illuminate\Bus\Batchable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Auth\Guard;
+use Illuminate\Contracts\Database\Query\Builder as QueryBuilder;
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as BaseQueryBuilder;
+use Illuminate\Database\Query\Expression as RawExpression;
+use Illuminate\Database\Query\Grammars\SqlServerGrammar;
+use Illuminate\Database\Schema\Builder as SchemaBuilder;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Http\File;
 use Illuminate\Queue\InteractsWithQueue;
@@ -215,7 +223,7 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
             if (is_int(config('datatables-export.chunk'))) {
                 $chunkSize = config('datatables-export.chunk');
             }
-            $query = $filteredQuery->lazy($chunkSize);
+            $query = $this->orderByUniqueColumn($filteredQuery, $this->getUniqueColumn($oTable))->lazy($chunkSize);
         } else {
             $query = $filteredQuery->cursor();
         }
@@ -403,6 +411,283 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
         }
 
         return isset($glue) ? Arr::join($value, $glue) : $value;
+    }
+
+    /**
+     * Get the unique column defined by the DataTable class.
+     */
+    protected function getUniqueColumn(DataTable $dataTable): ?string
+    {
+        if (! method_exists($dataTable, 'exportUniqueColumn')) {
+            return null;
+        }
+
+        $column = $dataTable->exportUniqueColumn();
+
+        return is_string($column) && $column !== '' ? $column : null;
+    }
+
+    /**
+     * Add a unique column as the last order of the query.
+     *
+     * The lazy method runs one query per chunk. When rows have equal order values, the database may return them
+     * in a different order for each chunk, and the export would then have duplicate and missing rows.
+     */
+    protected function orderByUniqueColumn(QueryBuilder $query, ?string $column = null): QueryBuilder
+    {
+        $model = null;
+        $baseQuery = $query;
+
+        if ($query instanceof EloquentBuilder) {
+            // Apply the scopes now, so that their joins, groups and orders are known and stay before the unique column.
+            $query = $query->applyScopes()->withoutGlobalScopes();
+            $baseQuery = $query->getQuery();
+            $model = $query->getModel();
+        }
+
+        if (! $baseQuery instanceof BaseQueryBuilder) {
+            return $query;
+        }
+
+        foreach ($column === null ? $this->getKeyColumns($baseQuery, $model) : [$column] as $name) {
+            if (! $this->isOrderedBy($baseQuery, $name)) {
+                $query->orderBy($name);
+            }
+        }
+
+        return $query;
+    }
+
+    /**
+     * Get the qualified key columns of the queried table, or none when the query cannot be ordered by them.
+     *
+     * @return array<int, string>
+     */
+    protected function getKeyColumns(BaseQueryBuilder $query, ?Model $model = null): array
+    {
+        // Databases reject an order by a column that is not part of the distinct, grouped or combined rows.
+        if ($this->isDistinct($query)
+            || $this->isAggregate($query)
+            || $query->groups
+            || $query->unions
+            || ! is_string($query->from)
+        ) {
+            return [];
+        }
+
+        $segments = preg_split('/\s+as\s+/i', $query->from) ?: [];
+        $table = $segments[0];
+        $keys = $this->getTableKeys($query, $table, $model?->getTable() === $table ? $model->getKeyName() : null);
+
+        // Laravel adds the table prefix to the first segment, which is the schema for a schema-qualified column.
+        $qualifier = $segments[1] ?? ($query->getGrammar()->getTablePrefix() ? Str::afterLast($table, '.') : $table);
+
+        return array_map(fn (string $key) => $qualifier.'.'.$key, $keys);
+    }
+
+    /**
+     * Get the key of the model if the table has it, or else the primary key of the table.
+     *
+     * @return array<int, string>
+     */
+    protected function getTableKeys(BaseQueryBuilder $query, string $table, mixed $modelKey): array
+    {
+        $modelKeys = is_string($modelKey) && $modelKey !== '' ? [$modelKey] : [];
+        $connection = $query->getConnection();
+        if (! $connection instanceof Connection) {
+            return $modelKeys;
+        }
+
+        try {
+            $schema = $connection->getSchemaBuilder();
+            $table = $this->findTable($schema, $table);
+            if ($table === null) {
+                return $modelKeys;
+            }
+
+            // A model of a database view may keep the default key name without having the column.
+            if ($modelKeys !== [] && $schema->hasColumn($table, $modelKeys[0])) {
+                return $modelKeys;
+            }
+
+            /** @var array{columns: array<int, string>}|null $primary */
+            $primary = Arr::first($schema->getIndexes($table), fn (array $index) => $index['primary']);
+
+            return $primary['columns'] ?? [];
+        } catch (Throwable) {
+            return $modelKeys;
+        }
+    }
+
+    /**
+     * Find the table in the current schema, or else in the other schemas of the PostgreSQL search path.
+     */
+    protected function findTable(SchemaBuilder $schema, string $table): ?string
+    {
+        $tables = [$table];
+        if (! str_contains($table, '.')) {
+            foreach ($schema->getCurrentSchemaListing() ?? [] as $name) {
+                $tables[] = $name.'.'.$table;
+            }
+        }
+
+        return Arr::first($tables, fn (string $name) => $schema->getColumnListing($name) !== []);
+    }
+
+    /**
+     * Check if the query selects an aggregate of all rows, such as a raw count.
+     */
+    protected function isAggregate(BaseQueryBuilder $query): bool
+    {
+        $functions = 'count|count_big|sum|min|max|avg|string_agg|group_concat|array_agg|jsonb?_agg|jsonb?_object_agg'
+            .'|json_arrayagg|json_objectagg|bool_and|bool_or|every|bit_and|bit_or|std|stddev\w*|stdevp?|variance|var_\w+|varp?';
+        $arguments = '(\((?:[^()]++|(?-1))*+\))';
+        $aggregate = '/\b(?:'.$functions.')\s*'.$arguments.'(?!\s*(?:filter\s*'.$arguments.'\s*)?over\b)/i';
+        $subquery = '/\((?=\s*select\b)(?:[^()]++|'.$arguments.')*+\)/i';
+
+        foreach ($this->splitColumns($query, $query->columns ?? []) as $column) {
+            // An aggregate of a subquery or a window does not combine the rows of the query.
+            if (preg_match($aggregate, (string) preg_replace($subquery, '', $column)) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if the query selects distinct rows, including a distinct written as raw SQL.
+     */
+    protected function isDistinct(BaseQueryBuilder $query): bool
+    {
+        if ($query->distinct) {
+            return true;
+        }
+
+        $column = Arr::first($query->columns ?? []);
+        if ($column instanceof Expression) {
+            $column = $column->getValue($query->getGrammar());
+        }
+
+        return is_string($column) && preg_match('/^\s*distinct\b/i', $column) === 1;
+    }
+
+    /**
+     * Check if the query is already ordered by the column, SQL Server rejects a repeated order column.
+     */
+    protected function isOrderedBy(BaseQueryBuilder $query, string $column): bool
+    {
+        $grammar = $query->getGrammar();
+        $name = $this->normalizeOrder($grammar->wrap($column));
+        $shortName = $this->normalizeOrder($grammar->wrap(Str::afterLast($column, '.')));
+        $names = [$name, $shortName];
+        // With joins the unqualified name may be another column, but SQL Server fails when it is the same one.
+        $matchesShortName = ! $query->joins || $grammar instanceof SqlServerGrammar;
+
+        foreach ($this->splitColumns($query, $query->columns ?? []) as $selected) {
+            $segments = preg_split('/\s+as\s+/i', $selected) ?: [];
+            $output = $segments[1] ?? Str::afterLast($selected, '.');
+
+            if (in_array($segments[0], $names, true)) {
+                $names[] = $output;
+            } elseif ($output === $shortName) {
+                // The unqualified name is the output name of another column.
+                $matchesShortName = false;
+            }
+        }
+
+        if (! $matchesShortName || $this->isSelectedFromOtherTable($query, $column)) {
+            $names = array_diff($names, $name === $shortName ? [] : [$shortName]);
+        }
+
+        /** @var array<array-key, array{column?: mixed, sql?: mixed}> $orders */
+        $orders = ($query->unions ? $query->unionOrders : $query->orders) ?? [];
+        $columns = array_map(
+            fn (array $order) => isset($order['sql']) ? new RawExpression($order['sql']) : $order['column'] ?? null,
+            $orders,
+        );
+
+        return array_intersect($this->splitColumns($query, $columns), $names) !== [];
+    }
+
+    /**
+     * Check if the unqualified name of the column is only selected by the wildcard of another table.
+     */
+    protected function isSelectedFromOtherTable(BaseQueryBuilder $query, string $column): bool
+    {
+        $grammar = $query->getGrammar();
+        $name = Str::afterLast($column, '.');
+        $wildcards = array_filter(
+            $this->splitColumns($query, $query->columns ?? []),
+            fn (string $selected) => $selected === '*' || str_ends_with($selected, '.*'),
+        );
+        $keyWildcard = $this->normalizeOrder($grammar->wrap(Str::beforeLast($column, '.').'.*'));
+
+        if (! $query->joins || $wildcards === [] || array_intersect(['*', $keyWildcard], $wildcards) !== []) {
+            return false;
+        }
+
+        $connection = $query->getConnection();
+        foreach ([$query->from, ...array_column($query->joins, 'table')] as $source) {
+            if (! is_string($source) || ! $connection instanceof Connection) {
+                continue;
+            }
+
+            $segments = preg_split('/\s+as\s+/i', $source) ?: [];
+            $wildcard = $this->normalizeOrder($grammar->wrap(($segments[1] ?? $source).'.*'));
+
+            try {
+                if (in_array($wildcard, $wildcards, true)
+                    && $connection->getSchemaBuilder()->hasColumn($segments[0], $name)
+                ) {
+                    return true;
+                }
+            } catch (Throwable) {
+                continue;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Get the normalized SQL of each column, raw SQL may have many columns.
+     *
+     * @param  array<array-key, mixed>  $columns
+     * @return array<int, string>
+     */
+    protected function splitColumns(BaseQueryBuilder $query, array $columns): array
+    {
+        $grammar = $query->getGrammar();
+        $names = [];
+
+        foreach ($columns as $column) {
+            if ($column instanceof Expression) {
+                $sql = (string) $column->getValue($grammar);
+            } elseif (is_string($column)) {
+                $sql = $grammar->wrap($column);
+            } else {
+                continue;
+            }
+
+            // Split on commas, except the commas between parentheses.
+            $parts = preg_split('/(\((?:[^()]++|(?1))*+\))(*SKIP)(*FAIL)|,/', $sql) ?: [];
+            array_push($names, ...array_map($this->normalizeOrder(...), $parts));
+        }
+
+        return $names;
+    }
+
+    /**
+     * Remove the direction, the identifier quotes and the schema of an order column.
+     */
+    protected function normalizeOrder(string $sql): string
+    {
+        $sql = (string) preg_replace('/\s+(asc|desc)(\s+nulls\s+(first|last))?\s*$/i', '', $sql);
+
+        $sql = trim(str_replace(['"', '`', '[', ']'], '', $sql));
+
+        return Str::lower((string) preg_replace('/^(?:[^.\s()+*\/-]+\.)+([^.]+\.[^.]+)$/', '$1', $sql));
     }
 
     protected function usesLazyMethod(): bool

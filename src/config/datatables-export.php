@@ -12,6 +12,10 @@ return [
     | Method to use to iterate with the query results.
     | Options: lazy, cursor
     |
+    | The lazy method runs one query per chunk and needs a unique order to avoid
+    | duplicate rows. The primary key of the table is added as the last order.
+    | Override exportUniqueColumn() on your DataTable class to change it.
+    |
     | @link https://laravel.com/docs/eloquent#cursors
     | @link https://laravel.com/docs/eloquent#chunking-using-lazy-collections
     |
