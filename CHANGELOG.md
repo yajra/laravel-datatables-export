@@ -1,3 +1,11 @@
+## [13.3.3](https://github.com/yajra/laravel-datatables-export/compare/v13.3.2...v13.3.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* only purge files created by the export ([5752d0b](https://github.com/yajra/laravel-datatables-export/commit/5752d0b45f9fe3d5e6a69f61256ffe61541c1b4c))
+* **security:** do not keep the user of a previous export job ([0e4a99e](https://github.com/yajra/laravel-datatables-export/commit/0e4a99ec5d8d954c5fd37f794c57bd6e96f69dee))
+
 ## [13.3.2](https://github.com/yajra/laravel-datatables-export/compare/v13.3.1...v13.3.2) (2026-12-28)
 
 
