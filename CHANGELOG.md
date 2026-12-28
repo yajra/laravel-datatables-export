@@ -2,6 +2,10 @@
 
 ## UNRELEASED
 
+## v10.1.2 - 12-28-2026
+
+- fix(security): verify export ownership in Livewire export button (GHSA-5ccf-wg6v-vwgf)
+
 ## v10.1.1 - 11-14-2023
 
 - fix: wrong export url generated when ajax is not set #54 
