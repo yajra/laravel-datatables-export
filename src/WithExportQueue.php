@@ -99,6 +99,15 @@ trait WithExportQueue
         return is_string($sheetName) ? $sheetName : 'Sheet1';
     }
 
+    /**
+     * Column to order the export by before the primary key when using the lazy method.
+     * Set it when the primary key is not enough to identify a row, such as with a one-to-many join.
+     */
+    public function exportUniqueColumn(): ?string
+    {
+        return null;
+    }
+
     protected function exportManager(): QueuedExportManager
     {
         return resolve(QueuedExportManager::class);

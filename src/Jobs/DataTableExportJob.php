@@ -47,6 +47,7 @@ use Yajra\DataTables\QueryDataTable;
 use Yajra\DataTables\Services\DataTable;
 use Yajra\DataTables\Support\OpenSpoutExportStyle;
 use Yajra\DataTables\Support\QueuedExportProgress;
+use Yajra\DataTables\Support\UniqueOrder;
 
 class DataTableExportJob implements ShouldBeUnique, ShouldQueue
 {
@@ -215,7 +216,7 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
             if (is_int(config('datatables-export.chunk'))) {
                 $chunkSize = config('datatables-export.chunk');
             }
-            $query = $filteredQuery->lazy($chunkSize);
+            $query = UniqueOrder::apply($filteredQuery, $this->getUniqueColumn($oTable))->lazy($chunkSize);
         } else {
             $query = $filteredQuery->cursor();
         }
@@ -403,6 +404,16 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
         }
 
         return isset($glue) ? Arr::join($value, $glue) : $value;
+    }
+
+    /**
+     * Get the unique column defined by the DataTable class.
+     */
+    protected function getUniqueColumn(DataTable $dataTable): ?string
+    {
+        $column = method_exists($dataTable, 'exportUniqueColumn') ? $dataTable->exportUniqueColumn() : null;
+
+        return is_string($column) ? $column : null;
     }
 
     protected function usesLazyMethod(): bool

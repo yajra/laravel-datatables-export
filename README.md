@@ -197,6 +197,29 @@ protected function sheetName() : string
 }
 ```
 
+## Avoiding Duplicate Rows
+
+The default `lazy` method runs one query per chunk. If the export is ordered by a column with repeated values, the
+database may return those rows in a different order for each chunk, which leads to duplicate and missing rows.
+
+To prevent this, the primary key is added as the last order, after the order selected by the user. The primary
+key is read from the table, and Eloquent queries also use the key of the model. Queries that use `groupBy` are ordered by the
+grouped columns.
+
+No order is added to queries that use `distinct`, `union`, a raw `groupBy`, an aggregate, or a subquery or raw SQL as the
+table, or when no primary key is found for the table. For those queries, set a unique column on your DataTable class. Also set
+it for a one-to-many join, where the primary key is repeated. The column is added before the primary key, so with the key of
+the joined table each row is unique:
+
+```php
+public function exportUniqueColumn(): ?string
+{
+    return 'posts.id';
+}
+```
+
+If one column is not enough, for example when joining many tables, set `method` to `cursor` in `datatables-export.php` to export using a single query.
+
 ## Formatting Columns
 
 You can format the column by setting it via Column definition on you DataTable service class.
