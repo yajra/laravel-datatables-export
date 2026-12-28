@@ -84,8 +84,15 @@ abstract class TestCase extends BaseTestCase
      * @param  \Illuminate\Foundation\Application  $app
      */
     protected function getEnvironmentSetUp($app) {
+        $app['config']->set('app.key', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
         $app['config']->set('app.debug', true);
+        $app['config']->set('auth.defaults.guard', 'web');
+        $app['config']->set('auth.providers.users', [
+            'driver' => 'eloquent',
+            'model' => User::class,
+        ]);
         $app['config']->set('queue.default', 'sync');
+        $app['config']->set('queue.batching.database', 'sqlite');
         $app['config']->set('database.default', 'sqlite');
         $app['config']->set('database.connections.sqlite', [
             'driver' => 'sqlite',
