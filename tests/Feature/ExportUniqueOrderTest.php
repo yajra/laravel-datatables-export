@@ -15,6 +15,7 @@ use Yajra\DataTables\Html\Column;
 use Yajra\DataTables\Jobs\DataTableExportJob;
 use Yajra\DataTables\QueryDataTable;
 use Yajra\DataTables\Services\DataTable;
+use Yajra\DataTables\Support\SqlColumn;
 use Yajra\DataTables\Support\UniqueOrder;
 use Yajra\DataTables\WithExportQueue;
 
@@ -104,6 +105,31 @@ test('it orders by the unique column last', function (Closure $source, ?string $
         [],
         '"name" asc, "users"."id" asc',
     ],
+    'nested expression order' => [
+        fn () => User::query()->orderByRaw(DB::raw('name desc')),
+        null,
+        [],
+        'name desc, "users"."id" asc',
+    ],
+    'nested expression select' => [
+        fn () => User::query()->selectRaw(DB::raw('id, name'))->orderBy('name'),
+        null,
+        [],
+        '"name" asc, "users"."id" asc',
+    ],
+    'order of key values' => [
+        fn () => User::query()->inOrderOf('id', [3, 1]),
+        null,
+        [],
+        'case when "id" = ? then 0 when "id" = ? then 1 else 2 end, "users"."id" asc',
+    ],
+    'position of the key' => [fn () => User::query()->select('name', 'id')->orderByRaw('2 desc'), null, [], '2 desc'],
+    'position of another column' => [
+        fn () => User::query()->select('name', 'id')->orderByRaw('1'),
+        null,
+        [],
+        '1, "users"."id" asc',
+    ],
     'expression key order' => [fn () => User::query()->orderBy(DB::raw('users.id')), null, [], 'users.id asc'],
     'group by' => [fn () => User::query()->select('name')->groupBy('name')->orderBy('name'), null, [], '"name" asc'],
     'group by many columns' => [
@@ -111,6 +137,31 @@ test('it orders by the unique column last', function (Closure $source, ?string $
         null,
         [],
         '"name" asc, "email" asc',
+    ],
+    'group by a column with the name of another output' => [
+        fn () => DB::table('users')->selectRaw('lower(name) as name')->groupBy('name')->orderBy('name'),
+        null,
+        [],
+        '"name" asc, "users"."name" asc',
+    ],
+    'group by an alias' => [
+        fn () => DB::table('users')->selectRaw('lower(email) as address, max(name) as name')->groupBy('address')->orderBy('name'),
+        null,
+        [],
+        '"name" asc, "address" asc',
+    ],
+    'alias of another column without as' => [
+        fn () => DB::table('users')->selectRaw('name id, email')->orderBy('id'),
+        null,
+        [],
+        '"id" asc, "users"."id" asc',
+    ],
+    'group by with a join and a column with the name of another output' => [
+        fn () => DB::table('users')->join('posts', 'posts.user_id', '=', 'users.id')
+            ->selectRaw('lower(name) as name')->groupBy('name')->orderBy('name'),
+        null,
+        [],
+        '"name" asc, "users"."name" asc',
     ],
     'raw group by' => [
         fn () => DB::table('users')->select('name')->groupByRaw('name, email')->orderBy('name'),
@@ -179,6 +230,117 @@ test('it orders by all columns of a composite primary key', function () {
         ->toContain('select * from "members" order by "name" asc, "members"."team_id" asc, "members"."id" asc limit 5 offset 0');
 });
 
+test('it orders a table with a space in its name', function (bool $hasOtherTable) {
+    DB::statement('create table "order details" (id integer primary key, name text)');
+    DB::table('order details')->insert(['id' => 1, 'name' => 'Same']);
+    if ($hasOtherTable) {
+        DB::statement('create table "order" (id integer primary key)');
+    }
+
+    $query = DB::table('order details')->orderBy('name');
+    UniqueOrder::apply($query);
+    $modelQuery = (new User)->setTable('order details')->newQuery()->orderBy('name');
+    UniqueOrder::apply($modelQuery);
+
+    expect($query->toSql())->toEndWith('order by "name" asc, "order details"."id" asc')
+        ->and($modelQuery->toSql())->toBe($query->toSql())
+        ->and($query->get())->toHaveCount(1);
+})->with([false, true]);
+
+test('it orders by the whole primary key when the model key is only a part of it', function () {
+    DB::statement('create table members (team_id integer, id integer, name text, primary key (team_id, id))');
+    $query = (new User)->setTable('members')->setKeyName('team_id')->newQuery()->orderBy('name');
+
+    UniqueOrder::apply($query);
+
+    expect($query->toSql())->toEndWith('order by "name" asc, "members"."team_id" asc, "members"."id" asc');
+});
+
+test('it does not repeat a grouped or aliased column on SQL Server', function (Closure $build, ?string $column, string $order) {
+    $schema = Mockery::mock(SchemaBuilder::class);
+    $schema->shouldReceive('getCurrentSchemaListing')->andReturn(null);
+    $schema->shouldReceive('getColumnListing')->andReturn(['id', 'name']);
+    $schema->shouldReceive('hasColumn')->andReturnUsing(
+        fn (string $table, string $column) => $table === 'users' && in_array($column, ['id', 'name']),
+    );
+    $schema->shouldReceive('getIndexes')->andReturn([['primary' => true, 'columns' => ['id']]]);
+    $query = $build(sqlServerConnection($schema));
+
+    UniqueOrder::apply($query, $column);
+
+    expect(str($query->toSql())->after(' order by ')->toString())->toBe($order);
+})->with([
+    'group with join' => [
+        fn ($db) => joinPosts($db)->select('name')->groupBy('name')->orderBy('users.name'),
+        null,
+        '[users].[name] asc',
+    ],
+    'aliased group with join' => [
+        fn ($db) => joinPosts($db)->select('users.name as n')->groupBy('name')->orderBy('n'),
+        null,
+        '[n] asc',
+    ],
+    'unqualified custom column with join' => [
+        fn ($db) => joinPosts($db)->select('users.*')->orderBy('users.id'),
+        'id',
+        '[users].[id] asc',
+    ],
+    'custom alias' => [
+        fn ($db) => $db->table('users')->select('users.id as k')->orderBy('users.id'),
+        'k',
+        '[users].[id] asc',
+    ],
+    'position with a wildcard' => [fn ($db) => $db->table('users')->orderByRaw('1'), null, '1'],
+    'same json path' => [
+        fn ($db) => $db->table('users')->groupBy('meta->a')->orderBy('meta->a'),
+        null,
+        "json_value([meta], '$.\"a\"') asc",
+    ],
+    'other json path' => [
+        fn ($db) => $db->table('users')->groupBy('meta->a')->orderBy('meta->b'),
+        null,
+        "json_value([meta], '$.\"b\"') asc, json_value([meta], '$.\"a\"') asc",
+    ],
+]);
+
+test('it orders by columns with a space in their name', function () {
+    DB::statement('create table legacy ("order id" integer primary key, "order id type" text)');
+
+    $byKey = DB::table('legacy')->orderBy('legacy.order id');
+    $byRawKey = DB::table('legacy')->orderByRaw('"order id" desc');
+    $byType = DB::table('legacy')->orderBy('order id type');
+    array_map(UniqueOrder::apply(...), [$byKey, $byRawKey, $byType]);
+
+    expect($byKey->toSql())->toEndWith('order by "legacy"."order id" asc')
+        ->and($byRawKey->toSql())->toEndWith('order by "order id" desc')
+        ->and($byType->toSql())->toEndWith('order by "order id type" asc, "legacy"."order id" asc');
+});
+
+test('it does not use the server name of a table for the column', function () {
+    $query = (new User)->setTable('srv.db.dbo.users')->newQuery()->orderBy('name');
+    UniqueOrder::apply($query);
+
+    expect($query->toSql())->toEndWith('order by "name" asc, "users"."id" asc');
+});
+
+test('it splits the alias of a column', function (string $sql, string $source, ?string $alias) {
+    $column = new SqlColumn($sql);
+
+    expect([$column->source, $column->alias])->toBe([$source, $alias]);
+})->with([
+    ['users.id as "key"', 'users.id', 'key'],
+    ['"unit price"', 'unit price', null],
+    ['"users"."name" "id"', 'users.name', 'id'],
+    ['cast(id as int)', 'cast(id as int)', null],
+    ['cast(id as int) as total', 'cast(id as int)', 'total'],
+    ['max(id) total', 'max(id)', 'total'],
+    ['price + id', 'price + id', null],
+    ['distinct id', 'distinct id', null],
+    ['active and id', 'active and id', null],
+    ['band id', 'band', 'id'],
+    ['case when id = 1 then 2 end', 'case when id = 1 then 2 end', null],
+]);
+
 test('it does not order a view by a missing key', function () {
     DB::statement('create view user_names as select name, email from users');
     DB::enableQueryLog();
@@ -214,6 +376,13 @@ test('it does not repeat an order column on SQL Server', function (Closure $buil
         'users.id',
         false,
     ],
+    'joined table with the same name in another schema' => [
+        fn ($db) => $db->table('users')->join('archive.users', 'archive.users.id', '=', 'users.id')
+            ->orderBy('archive.users.id'),
+        'users.id',
+        false,
+    ],
+    'unqualified custom column' => [fn ($db) => $db->table('users')->orderBy('users.id'), 'id', true],
     'table with schema' => [fn ($db) => $db->table('sales.orders')->orderBy('orders.id'), 'sales.orders.id', true],
     'same table in another schema' => [
         fn ($db) => $db->table('sales.orders')->join('archive.orders', 'archive.orders.id', '=', 'sales.orders.id')
@@ -230,20 +399,9 @@ test('it checks which table selects the unqualified key on SQL Server', function
     $schema->shouldReceive('getColumnListing')->with('users')->andReturn([]);
     $schema->shouldReceive('getColumnListing')->with('dbo.users')->andReturn(['id', 'name']);
     $schema->shouldReceive('getIndexes')->with('dbo.users')->andReturn([['primary' => true, 'columns' => ['id']]]);
+    $schema->shouldReceive('getColumnListing')->with('posts')->andReturn(['user_id']);
     $schema->shouldReceive('hasColumn')->with('posts', 'id')->andReturn($hasColumn);
-    $connection = new class($schema) extends SqlServerConnection
-    {
-        public function __construct(private readonly SchemaBuilder $schema)
-        {
-            parent::__construct(fn () => null);
-        }
-
-        #[Override]
-        public function getSchemaBuilder(): SchemaBuilder
-        {
-            return $this->schema;
-        }
-    };
+    $connection = sqlServerConnection($schema);
 
     $query = $connection->table('users')->join('posts as p', 'p.user_id', '=', 'users.id')->select($select)->orderBy('id');
     UniqueOrder::apply($query);
@@ -266,6 +424,8 @@ test('it detects aggregates of all rows', function (string $select, bool $expect
     ['coalesce(sum(user_id), 0) as total', true],
     ['round(avg(user_id), 2)', true],
     ["string_agg(name, ',')", true],
+    ["string_agg(name, ' (')", true],
+    ["concat(name, ' count(', email, ')')", false],
     ['sum(count(*)) over ()', true],
     ['name, (select max(id) from posts) + sum(user_id)', true],
     ['percentile_cont(0.5) within group (order by user_id)', true],
@@ -275,6 +435,8 @@ test('it detects aggregates of all rows', function (string $select, bool $expect
     ['count(*) filter (where id > 1) over ()', false],
     ['users.*, (select count(*) from posts where (posts.user_id = users.id)) as posts_count', false],
     ['coalesce((select sum(id) from posts), 0) as total', false],
+    ['max(id, 2) as total', false],
+    ['max(count(*), 2) as total', true],
     ['discount(name), count, coalesce(name, email)', false],
 ]);
 
@@ -313,6 +475,23 @@ function changeOrderAfterFirstChunk(): void
             DB::statement('create index users_name_id on users (name, id desc)');
         }
     });
+}
+
+function sqlServerConnection(SchemaBuilder $schema): SqlServerConnection
+{
+    return new class($schema) extends SqlServerConnection
+    {
+        public function __construct(private readonly SchemaBuilder $schema)
+        {
+            parent::__construct(fn () => null);
+        }
+
+        #[Override]
+        public function getSchemaBuilder(): SchemaBuilder
+        {
+            return $this->schema;
+        }
+    };
 }
 
 function joinPosts(Connection $connection): QueryBuilder

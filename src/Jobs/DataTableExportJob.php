@@ -411,13 +411,9 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
      */
     protected function getUniqueColumn(DataTable $dataTable): ?string
     {
-        if (! method_exists($dataTable, 'exportUniqueColumn')) {
-            return null;
-        }
+        $column = method_exists($dataTable, 'exportUniqueColumn') ? $dataTable->exportUniqueColumn() : null;
 
-        $column = $dataTable->exportUniqueColumn();
-
-        return is_string($column) && $column !== '' ? $column : null;
+        return is_string($column) ? $column : null;
     }
 
     protected function usesLazyMethod(): bool
