@@ -5,9 +5,10 @@ namespace Yajra\DataTables;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
 use Yajra\DataTables\Jobs\DataTableExportJob;
+use Yajra\DataTables\Services\DataTable;
 
 /**
- * @mixin \Yajra\DataTables\Services\DataTable
+ * @mixin DataTable
  */
 trait WithExportQueue
 {
