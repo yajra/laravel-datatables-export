@@ -1,3 +1,12 @@
+## [12.3.3](https://github.com/yajra/laravel-datatables-export/compare/v12.3.2...v12.3.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* export csv files from the Livewire button ([a11a7ad](https://github.com/yajra/laravel-datatables-export/commit/a11a7ad8d142c32b797e9789f2e2ce227872304b))
+* only purge files created by the export ([37c111d](https://github.com/yajra/laravel-datatables-export/commit/37c111d89b5704300713a2ee9df43fdfff6f0dfa))
+* **security:** do not keep the user of a previous export job ([072397a](https://github.com/yajra/laravel-datatables-export/commit/072397a007bde02b17dfce849e665e5b67c99ea9))
+
 ## [12.3.2](https://github.com/yajra/laravel-datatables-export/compare/v12.3.1...v12.3.2) (2026-12-28)
 
 
