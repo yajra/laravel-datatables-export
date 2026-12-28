@@ -2,6 +2,11 @@
 
 ## UNRELEASED
 
+## v1.2.2 - 12-28-2026
+
+- fix(security): do not keep the user of a previous export job (GHSA-6qxj-x974-36fx)
+- fix: only purge files created by the export #105
+
 ## v1.2.1 - 12-28-2026
 
 - fix(security): verify export ownership in Livewire export button (GHSA-5ccf-wg6v-vwgf)
