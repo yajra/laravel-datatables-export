@@ -13,6 +13,13 @@ use Illuminate\Support\Str;
  */
 class SqlColumn
 {
+    protected const TEXT = "'(?:[^']|'')*+'";
+
+    protected const AGGREGATES = 'count|count_big|approx_count_distinct|sum|min|max|avg|any_value|string_agg'
+        .'|group_concat|listagg|array_agg|xmlagg|jsonb?_agg|jsonb?_object_agg|json_arrayagg|json_objectagg'
+        .'|json_group_array|json_group_object|bool_and|bool_or|every|bit_and|bit_or|bit_xor|checksum_agg|mode|median'
+        .'|percentile_cont|percentile_disc|std|stddev\w*|stdevp?|variance|var_\w+|varp?|corr|covar_\w+|regr_\w+';
+
     public readonly string $sql;
 
     public readonly string $source;
@@ -43,8 +50,7 @@ class SqlColumn
                 $parsed[] = new self($grammar->wrap($column));
             } elseif ($column instanceof Expression) {
                 // Split on commas, except the commas in texts and between parentheses.
-                $text = "'(?:[^']|'')*+'";
-                $pattern = "/(?:{$text}|(\((?:[^()']++|{$text}|(?1))*+\)))(*SKIP)(*FAIL)|,/";
+                $pattern = '/(?:'.self::TEXT."|(\((?:[^()']++|".self::TEXT.'|(?1))*+\)))(*SKIP)(*FAIL)|,/';
                 $parts = preg_split($pattern, (string) $grammar->getValue($column)) ?: [];
                 array_push($parsed, ...array_map(fn (string $part) => new self($part), $parts));
             }
@@ -100,20 +106,16 @@ class SqlColumn
      */
     public function isAggregate(): bool
     {
-        $functions = 'count|count_big|approx_count_distinct|sum|min|max|avg|any_value|string_agg|group_concat|listagg'
-            .'|array_agg|xmlagg|jsonb?_agg|jsonb?_object_agg|json_arrayagg|json_objectagg|json_group_array'
-            .'|json_group_object|bool_and|bool_or|every|bit_and|bit_or|bit_xor|checksum_agg|mode|median'
-            .'|percentile_cont|percentile_disc|std|stddev\w*|stdevp?|variance|var_\w+|varp?|corr|covar_\w+|regr_\w+';
         $arguments = '(\((?:[^()]++|(?-1))*+\))';
         $window = '(?!\s*(?:(?:filter|within\s+group)\s*'.$arguments.'\s*)*+over\b)';
 
         // Texts may have parentheses and names of functions.
-        $sql = (string) preg_replace("/'(?:[^']|'')*+'/", "''", $this->sql);
+        $sql = (string) preg_replace('/'.self::TEXT.'/', "''", $this->sql);
         $sql = (string) preg_replace('/\((?=\s*select\b)(?:[^()]++|'.$arguments.')*+\)/', '', $sql);
         // With many arguments, the min and max of SQLite compare values of the same row.
         $sql = (string) preg_replace('/\b(?:min|max)\s*(?=\((?:[^(),]++|'.$arguments.')*+,)/', '', $sql);
 
-        return preg_match('/\b(?:'.$functions.')\s*'.$arguments.$window.'/', $sql) === 1;
+        return preg_match('/\b(?:'.self::AGGREGATES.')\s*'.$arguments.$window.'/', $sql) === 1;
     }
 
     /**

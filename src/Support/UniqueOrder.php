@@ -12,7 +12,7 @@ use Illuminate\Database\Query\Builder as BaseQueryBuilder;
 use Illuminate\Database\Query\Expression as RawExpression;
 use Illuminate\Database\Query\Grammars\Grammar;
 use Illuminate\Database\Query\Grammars\SqlServerGrammar;
-use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 
 /**
  * Adds unique columns as the last order of a query.
@@ -45,14 +45,20 @@ class UniqueOrder
         }
 
         // The MongoDB package extends the query builder, but does not use SQL.
-        if ($baseQuery instanceof BaseQueryBuilder && ! self::isMongoDb($baseQuery)) {
-            $order = new self($baseQuery, $model);
+        if (! $baseQuery instanceof BaseQueryBuilder || self::isMongoDb($baseQuery)) {
+            return $query;
+        }
 
+        $order = new self($baseQuery, $model);
+        $columns = $order->keyColumns();
+        if ($column !== null) {
             // The given column may be null or repeated, for example with a left join, so the key is still needed.
-            foreach ([...($column === null ? [] : [$column]), ...$order->keyColumns()] as $name) {
-                if (! $order->isOrderedBy($name)) {
-                    $baseQuery->orderBy($name);
-                }
+            array_unshift($columns, $column);
+        }
+
+        foreach ($columns as $name) {
+            if (! $order->isOrderedBy($name)) {
+                $baseQuery->orderBy($name);
             }
         }
 
@@ -74,7 +80,7 @@ class UniqueOrder
     protected function keyColumns(): array
     {
         $columns = $this->selectedColumns();
-        if ($this->query->distinct || $this->query->unions || ($columns !== [] && $columns[0]->isDistinct())) {
+        if ($this->query->distinct || $this->query->unions || $columns->first()?->isDistinct()) {
             return [];
         }
 
@@ -83,7 +89,7 @@ class UniqueOrder
         }
 
         // An aggregate without groups combines all rows into one.
-        $isAggregate = array_filter($columns, fn (SqlColumn $column) => $column->isAggregate()) !== [];
+        $isAggregate = $columns->contains(fn (SqlColumn $column) => $column->isAggregate());
         if ($isAggregate || ! is_string($this->query->from)) {
             return [];
         }
@@ -122,11 +128,10 @@ class UniqueOrder
     {
         $column = $this->column($group);
 
-        return $column->table() === '' && array_filter(
-            $this->selectedColumns(),
+        return $column->table() === '' && $this->selectedColumns()->contains(
             fn (SqlColumn $selected) => $selected->outputName() === $column->name()
                 && $selected->name() !== $column->name(),
-        ) !== [];
+        );
     }
 
     /**
@@ -134,9 +139,11 @@ class UniqueOrder
      */
     protected function qualify(string $column): string
     {
-        $table = $this->column($column)->table() === ''
-            ? Arr::first($this->tables(), fn (QueryTable $table) => $table->hasColumn($column))
-            : null;
+        if ($this->column($column)->table() !== '') {
+            return $column;
+        }
+
+        $table = $this->tables()->first(fn (QueryTable $table) => $table->hasColumn($column));
 
         return $table ? $table->qualify($column) : $column;
     }
@@ -150,21 +157,15 @@ class UniqueOrder
         $column = $this->resolveColumn($name);
         $orderableNames = $this->orderableNames($column);
 
-        foreach ($this->orderedColumns() as $ordered) {
-            if ($ordered->sql === $sql
+        // The position of a column after a wildcard is not known, so on SQL Server it may be the same column.
+        $isSqlServer = $this->grammar instanceof SqlServerGrammar;
+
+        return $this->orderedColumns()->contains(
+            fn (SqlColumn $ordered) => $ordered->sql === $sql
                 || in_array($ordered->source, $orderableNames, true)
                 || $this->isSameColumn($ordered, $column)
-            ) {
-                return true;
-            }
-
-            // The position of a column after a wildcard is not known, so it may be the same column.
-            if ($this->grammar instanceof SqlServerGrammar && ctype_digit($ordered->sql)) {
-                return true;
-            }
-        }
-
-        return false;
+                || ($isSqlServer && ctype_digit($ordered->sql)),
+        );
     }
 
     /**
@@ -177,14 +178,14 @@ class UniqueOrder
             return $column;
         }
 
-        $selected = Arr::first($this->selectedColumns(), fn (SqlColumn $selected) => $selected->alias === $column->sql);
+        $selected = $this->selectedColumns()->first(fn (SqlColumn $selected) => $selected->alias === $column->sql);
         if ($selected) {
             return $selected;
         }
 
-        return $this->query->joins || $this->tables() === []
-            ? $column
-            : $this->column($this->tables()[0]->qualify($name));
+        $table = $this->query->joins ? null : $this->tables()->first();
+
+        return $table ? $this->column($table->qualify($name)) : $column;
     }
 
     /**
@@ -221,30 +222,20 @@ class UniqueOrder
      */
     protected function isSelectedByOtherWildcard(SqlColumn $column): bool
     {
-        $wildcards = array_filter($this->selectedColumns(), fn (SqlColumn $selected) => $selected->isWildcard());
-        if (! $this->query->joins || $wildcards === []) {
+        if (! $this->query->joins) {
             return false;
         }
 
-        foreach ($wildcards as $wildcard) {
-            if ($wildcard->table() === '' || $this->isSameTable($wildcard, $column)) {
-                return false;
-            }
-        }
+        $wildcards = $this->selectedColumns()->filter(fn (SqlColumn $selected) => $selected->isWildcard());
+        $isSelected = $wildcards->contains(
+            fn (SqlColumn $wildcard) => $wildcard->table() === '' || $this->isSameTable($wildcard, $column),
+        );
 
-        foreach ($this->tables() as $table) {
-            $tableColumn = $this->column($table->qualify('*'));
-            $isSelected = array_filter(
-                $wildcards,
-                fn (SqlColumn $wildcard) => $this->isSameTable($wildcard, $tableColumn),
-            ) !== [];
-
-            if ($isSelected && $table->hasColumn($column->name())) {
-                return true;
-            }
-        }
-
-        return false;
+        return ! $isSelected && $this->tables()->contains(
+            fn (QueryTable $table) => $wildcards->contains(
+                fn (SqlColumn $wildcard) => $this->isSameTable($wildcard, $this->wildcard($table)),
+            ) && $table->hasColumn($column->name()),
+        );
     }
 
     protected function isSameColumn(SqlColumn $first, SqlColumn $second): bool
@@ -262,17 +253,13 @@ class UniqueOrder
      */
     protected function resolveTable(string $name): string
     {
-        $tables = array_map(
-            fn (QueryTable $table) => $this->column($table->qualify('*'))->table(),
-            $this->tables(),
-        );
+        $tables = $this->tables()->map(fn (QueryTable $table) => $this->wildcard($table)->table());
 
-        if ($name === '' || in_array($name, $tables, true) || preg_match('/[\s()+*\/-]/', $name) === 1) {
+        if ($name === '' || $tables->containsStrict($name) || preg_match('/[\s()+*\/-]/', $name) === 1) {
             return $name;
         }
 
-        return Arr::first(
-            $tables,
+        return $tables->first(
             fn (string $table) => str_ends_with($table, '.'.$name) || str_ends_with($name, '.'.$table),
             $name,
         );
@@ -281,32 +268,30 @@ class UniqueOrder
     /**
      * Get the tables of the query, without subqueries and raw SQL.
      *
-     * @return array<int, QueryTable>
+     * @return Collection<int, QueryTable>
      */
-    protected function tables(): array
+    protected function tables(): Collection
     {
-        $tables = [$this->query->from, ...array_column($this->query->joins ?? [], 'table')];
-
-        return array_map(
-            fn (string $table) => new QueryTable($this->query->getConnection(), $table),
-            array_values(array_filter($tables, is_string(...))),
-        );
+        return collect([$this->query->from, ...array_column($this->query->joins ?? [], 'table')])
+            ->filter(fn (mixed $table) => is_string($table))
+            ->map(fn (string $table) => new QueryTable($this->query->getConnection(), $table))
+            ->values();
     }
 
     /**
-     * @return array<int, SqlColumn>
+     * @return Collection<int, SqlColumn>
      */
-    protected function selectedColumns(): array
+    protected function selectedColumns(): Collection
     {
-        return SqlColumn::parse($this->grammar, $this->query->columns ?? []);
+        return collect(SqlColumn::parse($this->grammar, $this->query->columns ?? []));
     }
 
     /**
      * Get the ordered columns without their direction, an order by a list of values is not an order by the column.
      *
-     * @return array<int, SqlColumn>
+     * @return Collection<int, SqlColumn>
      */
-    protected function orderedColumns(): array
+    protected function orderedColumns(): Collection
     {
         /** @var array<array-key, array{column?: mixed, sql?: mixed, type?: string}> $orders */
         $orders = ($this->query->unions ? $this->query->unionOrders : $this->query->orders) ?? [];
@@ -315,14 +300,9 @@ class UniqueOrder
             array_filter($orders, fn (array $order) => ($order['type'] ?? null) !== 'InOrderOf'),
         );
 
-        return array_map(
-            function (SqlColumn $ordered) {
-                $column = $ordered->withoutDirection();
-
-                return $this->selectedColumnAt($column->sql) ?? $column;
-            },
-            SqlColumn::parse($this->grammar, $columns),
-        );
+        return collect(SqlColumn::parse($this->grammar, $columns))
+            ->map(fn (SqlColumn $column) => $column->withoutDirection())
+            ->map(fn (SqlColumn $column) => $this->selectedColumnAt($column->sql) ?? $column);
     }
 
     /**
@@ -334,14 +314,19 @@ class UniqueOrder
             return null;
         }
 
-        $columns = array_slice($this->selectedColumns(), 0, (int) $position);
-        $hasWildcard = array_filter($columns, fn (SqlColumn $column) => $column->isWildcard()) !== [];
+        $columns = $this->selectedColumns()->take((int) $position);
+        $hasWildcard = $columns->contains(fn (SqlColumn $column) => $column->isWildcard());
 
-        return $hasWildcard || count($columns) !== (int) $position ? null : Arr::last($columns);
+        return $hasWildcard || $columns->count() !== (int) $position ? null : $columns->last();
     }
 
     protected function column(string $name): SqlColumn
     {
         return new SqlColumn($this->grammar->wrap($name));
+    }
+
+    protected function wildcard(QueryTable $table): SqlColumn
+    {
+        return $this->column($table->qualify('*'));
     }
 }
