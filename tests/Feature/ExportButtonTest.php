@@ -14,7 +14,7 @@ beforeEach(function () {
 
 test('the export button downloads an export of the current user', function () {
     $this->actingAs(User::query()->firstOrFail());
-    $batchId = $this->getAjax('/users?action=exportQueue&export_type=csv')->getContent();
+    $batchId = $this->getAjax('/users?action=exportQueue&exportType=csv')->getContent();
 
     Livewire::test(ExportButtonComponent::class, ['tableId' => 'users-table', 'filename' => 'my-table.csv'])
         ->call('export', $batchId)

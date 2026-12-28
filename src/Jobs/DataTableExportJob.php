@@ -90,7 +90,7 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
         $dataTable->skipPaging();
 
         $type = 'xlsx';
-        $exportType = request('export_type', 'xlsx');
+        $exportType = request('export_type', request('exportType', 'xlsx'));
         if (is_string($exportType)) {
             $type = Str::of($exportType)->startsWith('csv') ? 'csv' : 'xlsx';
         }
