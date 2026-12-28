@@ -39,14 +39,17 @@ trait WithExportQueue
      */
     public function exportQueue(): string
     {
+        $user = Auth::id();
         $job = new DataTableExportJob(
             [self::class, $this->attributes],
             request()->all(),
-            Auth::id() ?? 0,
+            $user ?? 0,
             $this->sheetName(),
         );
 
-        $batch = Bus::batch([$job])->name('datatables-export')->dispatch();
+        $pendingBatch = Bus::batch([$job])->name('datatables-export');
+        $pendingBatch->options[DataTableExportJob::USER_OPTION] = $user === null ? null : (string) $user;
+        $batch = $pendingBatch->dispatch();
 
         return $batch->id;
     }
