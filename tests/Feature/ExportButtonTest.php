@@ -110,10 +110,11 @@ test('the export button downloads from the s3 disk', function () {
     Storage::fake('s3');
     config(['datatables-export.s3_disk' => 's3']);
     $batchId = $this->getAjax('/users?action=exportQueue')->getContent();
-    Storage::disk('local')->delete($batchId.'.xlsx');
+    $file = $batchId.'.xlsx';
+    Storage::disk('local')->delete($file);
 
     Livewire::test(ExportButtonComponent::class, ['filename' => 'my-table.xlsx'])
         ->call('export', $batchId)
         ->call('downloadExport')
-        ->assertFileDownloaded('my-table.xlsx', Storage::disk('s3')->get('tmp/'.$batchId.'.xlsx'));
+        ->assertFileDownloaded('my-table.xlsx', Storage::disk('s3')->get('tmp/'.$file));
 });

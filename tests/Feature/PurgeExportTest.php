@@ -8,16 +8,18 @@ test('it only purges old export files', function () {
     $disk = Storage::disk('local');
     $old = now()->subDays(5)->getTimestamp();
     $export = (string) Str::orderedUuid();
-    $recentExport = (string) Str::orderedUuid();
+    $oldExports = [$export.'.xlsx', $export.'.csv'];
+    $otherFiles = [$export.'.pdf', 'invoices.xlsx', 'users.csv', 'reports/'.$export.'.csv'];
+    $recentExport = Str::orderedUuid().'.xlsx';
 
-    foreach ([$export.'.xlsx', $export.'.csv', $export.'.pdf', 'invoices.xlsx', 'users.csv', 'reports/'.$export.'.csv'] as $file) {
+    foreach (array_merge($oldExports, $otherFiles) as $file) {
         $disk->put($file, 'content');
         touch($disk->path($file), $old);
     }
-    $disk->put($recentExport.'.xlsx', 'content');
+    $disk->put($recentExport, 'content');
 
     $this->artisan('datatables:purge-export')->assertExitCode(0);
 
-    $disk->assertMissing([$export.'.xlsx', $export.'.csv']);
-    $disk->assertExists([$export.'.pdf', 'invoices.xlsx', 'users.csv', 'reports/'.$export.'.csv', $recentExport.'.xlsx']);
+    $disk->assertMissing($oldExports);
+    $disk->assertExists(array_merge($otherFiles, [$recentExport]));
 });
