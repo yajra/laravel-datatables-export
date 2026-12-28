@@ -105,3 +105,15 @@ test('the export button supports stringable user ids', function () {
 
     expect(Bus::findBatch($batchId)?->options['datatables-export.user'] ?? null)->toBe($id);
 });
+
+test('the export button downloads from the s3 disk', function () {
+    Storage::fake('s3');
+    config(['datatables-export.s3_disk' => 's3']);
+    $batchId = $this->getAjax('/users?action=exportQueue')->getContent();
+    Storage::disk('local')->delete($batchId.'.xlsx');
+
+    Livewire::test(ExportButtonComponent::class, ['filename' => 'my-table.xlsx'])
+        ->call('export', $batchId)
+        ->call('downloadExport')
+        ->assertFileDownloaded('my-table.xlsx', Storage::disk('s3')->get('tmp/'.$batchId.'.xlsx'));
+});
