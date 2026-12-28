@@ -4,9 +4,10 @@ namespace Yajra\DataTables\Jobs;
 
 use Carbon\Carbon;
 use DateTimeInterface;
-use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Bus\Batchable;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Contracts\Support\Arrayable;
@@ -17,7 +18,6 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -86,14 +86,71 @@ class DataTableExportJob implements ShouldQueue, ShouldBeUnique
      */
     public function handle()
     {
-        if ($this->user) {
-            Event::forget(Login::class);
-            Auth::loginUsingId($this->user);
+        $previousUser = Auth::hasUser() ? Auth::user() : null;
+
+        // A queue worker runs jobs of many users, never keep the user of a previous job.
+        // The guard also reads the user from the session and the remember me cookie, hide both during the export.
+        /** @var Guard $guard */
+        $guard = Auth::guard();
+        $sessionUser = null;
+        $recaller = null;
+        if ($guard instanceof SessionGuard) {
+            $sessionUser = $guard->getSession()->pull($guard->getName());
+            $recaller = $guard->getRequest()->cookies->get($guard->getRecallerName());
+            $guard->getRequest()->cookies->remove($guard->getRecallerName());
         }
 
+        $this->forgetUser();
+
+        try {
+            if ($this->user) {
+                Auth::onceUsingId($this->user);
+            }
+
+            $this->export();
+        } finally {
+            $this->forgetUser();
+
+            if ($guard instanceof SessionGuard && $sessionUser !== null) {
+                $guard->getSession()->put($guard->getName(), $sessionUser);
+            }
+
+            if ($guard instanceof SessionGuard && $recaller !== null) {
+                $guard->getRequest()->cookies->set($guard->getRecallerName(), $recaller);
+            }
+
+            if ($previousUser !== null) {
+                Auth::setUser($previousUser);
+            }
+        }
+    }
+
+    protected function forgetUser(): void
+    {
+        $guard = Auth::guard();
+
+        if (method_exists($guard, 'forgetUser')) {
+            $guard->forgetUser();
+        } else {
+            Auth::forgetGuards();
+        }
+    }
+
+    /**
+     * Export the data as the current user.
+     *
+     * @return void
+     *
+     * @throws \OpenSpout\Common\Exception\IOException
+     * @throws \OpenSpout\Common\Exception\UnsupportedTypeException
+     * @throws \OpenSpout\Writer\Exception\WriterNotOpenedException
+     * @throws \OpenSpout\Writer\Exception\InvalidSheetNameException
+     */
+    protected function export()
+    {
         /** @var DataTable $oTable */
         $oTable = resolve($this->dataTable);
-        request()->merge($this->request);
+        request()->replace($this->request);
 
         $query = app()->call([$oTable->with($this->attributes), 'query']);
 
