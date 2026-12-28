@@ -2,6 +2,10 @@
 
 ## UNRELEASED
 
+## v0.14.2 - 12-28-2026
+
+- fix(security): verify export ownership in Livewire export button (GHSA-5ccf-wg6v-vwgf)
+
 ## v0.14.1 - 09-14-2023
 
 - fix: return null value for empty/null strings #53
