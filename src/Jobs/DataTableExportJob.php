@@ -132,10 +132,10 @@ class DataTableExportJob implements ShouldBeUnique, ShouldQueue
     /**
      * Export the data as the current user.
      *
-     * @throws \OpenSpout\Common\Exception\IOException
-     * @throws \OpenSpout\Common\Exception\UnsupportedTypeException
-     * @throws \OpenSpout\Writer\Exception\WriterNotOpenedException
-     * @throws \OpenSpout\Writer\Exception\InvalidSheetNameException
+     * @throws IOException
+     * @throws UnsupportedTypeException
+     * @throws WriterNotOpenedException
+     * @throws InvalidSheetNameException
      */
     protected function export(): void
     {
