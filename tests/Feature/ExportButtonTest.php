@@ -14,7 +14,7 @@ beforeEach(function () {
 
 test('the export button downloads an export of the current user', function () {
     $this->actingAs(User::query()->firstOrFail());
-    $batchId = $this->getAjax('/users?action=exportQueue&export_type=csv')->getContent();
+    $batchId = $this->getAjax('/users?action=exportQueue&exportType=csv')->getContent();
 
     Livewire::test(ExportButtonComponent::class, ['tableId' => 'users-table', 'filename' => 'my-table.csv'])
         ->call('export', $batchId)
@@ -104,4 +104,17 @@ test('the export button supports stringable user ids', function () {
     $batchId = $this->getAjax('/users?action=exportQueue')->assertOk()->getContent();
 
     expect(Bus::findBatch($batchId)?->options['datatables-export.user'] ?? null)->toBe($id);
+});
+
+test('the export button downloads from the s3 disk', function () {
+    Storage::fake('s3');
+    config(['datatables-export.s3_disk' => 's3']);
+    $batchId = $this->getAjax('/users?action=exportQueue')->getContent();
+    $file = $batchId.'.xlsx';
+    Storage::disk('local')->delete($file);
+
+    Livewire::test(ExportButtonComponent::class, ['filename' => 'my-table.xlsx'])
+        ->call('export', $batchId)
+        ->call('downloadExport')
+        ->assertFileDownloaded('my-table.xlsx', Storage::disk('s3')->get('tmp/'.$file));
 });

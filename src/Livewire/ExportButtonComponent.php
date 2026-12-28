@@ -87,6 +87,12 @@ class ExportButtonComponent extends Component
 
         $storedFilename = $batch->id.'.'.$this->getType();
         $disk = Storage::disk($this->getS3Disk() ?: $this->getDisk());
+
+        // The export job uploads to the tmp directory of the s3 disk.
+        if ($this->getS3Disk()) {
+            $storedFilename = 'tmp/'.$storedFilename;
+        }
+
         abort_unless($disk->exists($storedFilename), 404);
 
         return $disk->download($storedFilename, $this->getFilename());
