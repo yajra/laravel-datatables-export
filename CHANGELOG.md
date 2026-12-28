@@ -2,6 +2,13 @@
 
 ## UNRELEASED
 
+## v11.4.5 - 2026-12-28
+
+- fix(security): do not keep the user of a previous export job (GHSA-6qxj-x974-36fx)
+- fix: only purge files created by the export #101
+- fix: export csv files from the Livewire button #101
+- fix: download s3 exports from the directory they are uploaded to #101
+
 ## v11.4.4 - 2026-12-28
 
 - fix(security): verify export ownership in Livewire export button (GHSA-5ccf-wg6v-vwgf)
