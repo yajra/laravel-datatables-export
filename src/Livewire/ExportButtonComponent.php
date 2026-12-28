@@ -4,11 +4,14 @@ namespace Yajra\DataTables\Livewire;
 
 use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Support\Renderable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Yajra\DataTables\Support\QueuedExportManager;
 
 /**
  * @property Batch $exportBatch
@@ -39,11 +42,12 @@ class ExportButtonComponent extends Component
 
     public bool $exportFailed = false;
 
+    #[Locked]
     public ?string $batchJobId = null;
 
     public function export(string $batchJobId): void
     {
-        $this->batchJobId = $batchJobId;
+        $this->batchJobId = $this->findExportBatch($batchJobId)->id;
         $this->exportFinished = false;
         $this->exportFailed = false;
         $this->exporting = true;
@@ -56,7 +60,7 @@ class ExportButtonComponent extends Component
             return null;
         }
 
-        return Bus::findBatch($this->batchJobId);
+        return $this->findExportBatch($this->batchJobId);
     }
 
     public function updateExportProgress(): ?StreamedResponse
@@ -66,7 +70,7 @@ class ExportButtonComponent extends Component
 
         if ($this->exportFinished) {
             $this->exporting = false;
-            if ($this->autoDownload and ! $this->downloaded) {
+            if ($this->autoDownload and ! $this->exportFailed and ! $this->downloaded) {
                 $this->downloaded = true;
 
                 return $this->downloadExport();
@@ -78,18 +82,36 @@ class ExportButtonComponent extends Component
 
     public function downloadExport(): StreamedResponse
     {
-        if ($this->getS3Disk()) {
-            return Storage::disk($this->getS3Disk())
-                ->download($this->batchJobId.'.'.$this->getType(), $this->getFilename());
-        }
+        $batch = $this->findExportBatch((string) $this->batchJobId);
+        abort_if($batch->failedJobs > 0 || ! $batch->finished(), 409, 'The export is not available for download.');
 
-        return Storage::disk($this->getDisk())->download($this->batchJobId.'.'.$this->getType(), $this->getFilename());
+        $storedFilename = $batch->id.'.'.$this->getType();
+        $disk = Storage::disk($this->getS3Disk() ?: $this->getDisk());
+        abort_unless($disk->exists($storedFilename), 404);
+
+        return $disk->download($storedFilename, $this->getFilename());
+    }
+
+    /**
+     * Find an export batch that was started by the current user.
+     */
+    protected function findExportBatch(string $batchJobId): Batch
+    {
+        $batch = Bus::findBatch($batchJobId);
+        abort_if($batch === null || ! array_key_exists(QueuedExportManager::USER_OPTION, $batch->options), 404);
+
+        $user = $batch->options[QueuedExportManager::USER_OPTION];
+        $isOwner = (is_int($user) || is_string($user)) && (string) $user === (string) Auth::id();
+        abort_unless($user === null || $isOwner, 404);
+
+        return $batch;
     }
 
     protected function getType(): string
     {
-        if (Str::endsWith($this->filename, ['csv', 'xlsx'])) {
-            return pathinfo($this->filename, PATHINFO_EXTENSION);
+        $extension = pathinfo($this->filename, PATHINFO_EXTENSION);
+        if (in_array($extension, ['csv', 'xlsx'], true)) {
+            return $extension;
         }
 
         return $this->type == 'csv' ? 'csv' : 'xlsx';
