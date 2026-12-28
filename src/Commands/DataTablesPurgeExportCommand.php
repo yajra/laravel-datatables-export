@@ -41,11 +41,20 @@ class DataTablesPurgeExportCommand extends Command
         collect(Storage::disk($disk)->files())
             ->each(function ($file) use ($timestamp, $disk) {
                 $path = Storage::disk($disk)->path($file);
-                if (File::lastModified($path) < $timestamp && Str::endsWith(strtolower($file), ['xlsx', 'csv'])) {
+                if ($this->isExport($file) && File::lastModified($path) < $timestamp) {
                     File::delete($path);
                 }
             });
 
         $this->info('The command was successful. Export files are cleared!');
+    }
+
+    /**
+     * Exports are stored as "<batch uuid>.<type>", other files on the disk do not belong to this package.
+     */
+    protected function isExport(string $file): bool
+    {
+        return Str::isUuid(pathinfo($file, PATHINFO_FILENAME))
+            && in_array(pathinfo($file, PATHINFO_EXTENSION), ['csv', 'xlsx'], true);
     }
 }
