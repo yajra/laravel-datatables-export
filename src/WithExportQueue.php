@@ -100,8 +100,8 @@ trait WithExportQueue
     }
 
     /**
-     * Unique column used as the last order of the export when using the lazy method.
-     * Returns null to use the primary key of the model or table.
+     * Column to order the export by before the primary key when using the lazy method.
+     * Set it when the primary key is not enough to identify a row, such as with a one-to-many join.
      */
     public function exportUniqueColumn(): ?string
     {

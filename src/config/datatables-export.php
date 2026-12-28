@@ -14,7 +14,7 @@ return [
     |
     | The lazy method runs one query per chunk and needs a unique order to avoid
     | duplicate rows. The primary key of the table is added as the last order.
-    | Override exportUniqueColumn() on your DataTable class to change it.
+    | Override exportUniqueColumn() on your DataTable class to add a column.
     |
     | @link https://laravel.com/docs/eloquent#cursors
     | @link https://laravel.com/docs/eloquent#chunking-using-lazy-collections
