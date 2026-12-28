@@ -2,6 +2,10 @@
 
 ## UNRELEASED
 
+## v11.4.4 - 2026-12-28
+
+- fix(security): verify export ownership in Livewire export button (GHSA-5ccf-wg6v-vwgf)
+
 ## v11.4.3 - 2025-04-12
 
 - fix: use tmp path on s3 #76
