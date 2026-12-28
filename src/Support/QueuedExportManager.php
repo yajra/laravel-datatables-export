@@ -22,6 +22,11 @@ use Yajra\DataTables\Services\DataTable;
 class QueuedExportManager
 {
     /**
+     * Batch option holding the id of the user who started the export.
+     */
+    public const USER_OPTION = 'datatables-export.user';
+
+    /**
      * @param  array<string, mixed>  $attributes
      *
      * @throws \Throwable
@@ -49,6 +54,7 @@ class QueuedExportManager
 
         return Bus::batch([$job])
             ->name('datatables-export')
+            ->withOption(self::USER_OPTION, $user)
             ->when(config('datatables-export.queue'), fn ($batch, $queue) => $batch->onQueue($queue))
             ->dispatch();
     }
