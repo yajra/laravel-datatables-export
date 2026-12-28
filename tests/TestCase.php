@@ -38,6 +38,8 @@ abstract class TestCase extends BaseTestCase
                 $table->increments('id');
                 $table->string('name');
                 $table->string('email');
+                $table->string('password')->nullable();
+                $table->rememberToken();
                 $table->string('user_type')->nullable();
                 $table->unsignedInteger('user_id')->nullable();
                 $table->timestamps();
